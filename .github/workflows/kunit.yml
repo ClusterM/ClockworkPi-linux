@@ -2,10 +2,10 @@ name: KUnit Tests
 
 on:
   pull_request:
-    branches: [ "rpi-*"]
+    branches: [ "clockworkpi-*"]
 
   push:
-    branches: [ "rpi-*"]
+    branches: [ "clockworkpi-*"]
 
 permissions:
   contents: read
