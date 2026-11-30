@@ -53,14 +53,13 @@ jobs:
         run: |
           set -euo pipefail
           make bcm2712_defconfig
-          # 4K pages + 39-bit VA + LOCALVERSION from fragment
-          #./scripts/kconfig/merge_config.sh -m .config "${GITHUB_WORKSPACE}/.github/clockworkpi-4k-pages.fragment"
+          ./scripts/config --set-str LOCALVERSION "-clockworkpi-cluster"
           make olddefconfig
-          # merge_config -m only touches .config; ensure auto.conf / kernel.release match
+          # Ensure auto.conf / kernel.release match .config
           rm -f include/config/kernel.release
           make -s syncconfig
-          grep -q '^CONFIG_ARM64_4K_PAGES=y' .config
-          grep -q '^CONFIG_PAGE_SHIFT=12' .config
+          grep -q '^CONFIG_ARM64_16K_PAGES=y' .config
+          grep -q '^CONFIG_PAGE_SHIFT=14' .config
           grep -q 'CONFIG_LOCALVERSION=.*clockworkpi' .config
           grep -q 'CONFIG_LOCALVERSION=.*clockworkpi' include/config/auto.conf
           KERNELRELEASE="$(make -s kernelrelease)"
