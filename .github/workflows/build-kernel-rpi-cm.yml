@@ -47,7 +47,15 @@ jobs:
             libc6-dev libc6-dev-arm64-cross \
             libssl-dev libncurses-dev libelf-dev libdw-dev \
             make python3 rsync xz-utils zstd \
-            dpkg-dev debhelper fakeroot gnupg dirmngr
+            dpkg-dev debhelper fakeroot gnupg dirmngr \
+            gnu-coreutils
+          # uutils install -D races when parallel dtbs_install creates the
+          # same parent directory (LP: #2151166). GNU install is gnuinstall;
+          # /usr/local/bin is ahead of /usr/bin on the runner PATH.
+          sudo ln -sfn /usr/bin/gnuinstall /usr/local/bin/install
+          hash -r
+          command -v install
+          install --version | head -n 1 | grep -q 'GNU coreutils'
 
       - name: Configure kernel
         run: |
