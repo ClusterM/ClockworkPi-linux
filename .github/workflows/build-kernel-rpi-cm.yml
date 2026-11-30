@@ -54,7 +54,7 @@ jobs:
           set -euo pipefail
           make bcm2712_defconfig
           # 4K pages + 39-bit VA + LOCALVERSION from fragment
-          ./scripts/kconfig/merge_config.sh -m .config "${GITHUB_WORKSPACE}/.github/clockworkpi-4k-pages.fragment"
+          #./scripts/kconfig/merge_config.sh -m .config "${GITHUB_WORKSPACE}/.github/clockworkpi-4k-pages.fragment"
           make olddefconfig
           # merge_config -m only touches .config; ensure auto.conf / kernel.release match
           rm -f include/config/kernel.release
