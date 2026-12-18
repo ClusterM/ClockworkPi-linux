@@ -1,7 +1,9 @@
 # Build 64-bit Raspberry Pi kernel (bcm2712_defconfig) for CM4/CM5 class boards.
 # Produces linux-image / linux-headers Debian packages, a linux-image-clockworkpi
 # metapackage, and a kernel+modules+dtbs tarball.
-# On the live branch / workflow_dispatch: signed APT repo and the tarball on GitHub Pages.
+# On the live branch only (push or workflow_dispatch there): signed APT repo and the
+# tarball on GitHub Pages, plus a GitHub Release. Manual runs on other branches do not
+# publish: their run_number-based package version would replace the live kernel in APT.
 
 name: Build kernel (RPi CM4/CM5, arm64)
 
@@ -11,7 +13,7 @@ on:
 
 env:
   # Used by run steps only. Job/step `if:` cannot use `env` (GitHub limitation); keep branch in sync below.
-  PAGES_PUBLISH_BRANCH: clockworkpi-7.2.y-live
+  PAGES_PUBLISH_BRANCH: clockworkpi-7.3.y-live
 
 permissions:
   contents: write
@@ -156,7 +158,7 @@ jobs:
           if-no-files-found: error
 
       - name: Prepare GitHub Pages APT bundle
-        if: github.event_name == 'workflow_dispatch' || github.ref_name == 'clockworkpi-7.2.y-live'
+        if: github.ref_name == 'clockworkpi-7.3.y-live'
         env:
           APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
           APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
@@ -193,13 +195,13 @@ jobs:
             "${ARCHIVE}"
 
       - name: Upload Pages artifact
-        if: github.event_name == 'workflow_dispatch' || github.ref_name == 'clockworkpi-7.2.y-live'
+        if: github.ref_name == 'clockworkpi-7.3.y-live'
         uses: actions/upload-pages-artifact@v4
         with:
           path: pages
 
       - name: Create GitHub Release
-        if: github.event_name == 'workflow_dispatch' || github.ref_name == 'clockworkpi-7.2.y-live'
+        if: github.ref_name == 'clockworkpi-7.3.y-live'
         env:
           GH_TOKEN: ${{ github.token }}
           KERNELRELEASE: ${{ env.KERNELRELEASE }}
@@ -218,7 +220,7 @@ jobs:
 
   deploy:
     needs: build
-    if: github.event_name == 'workflow_dispatch' || github.ref_name == 'clockworkpi-7.2.y-live'
+    if: github.ref_name == 'clockworkpi-7.3.y-live'
     runs-on: ubuntu-latest
     concurrency:
       group: github-pages

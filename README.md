@@ -98,7 +98,7 @@ GitHub Actions cross-builds an **arm64** kernel (`bcm2712_defconfig` + 4K pages)
 - `linux-headers-<release>-clockworkpi` — headers for out-of-tree modules
 - `linux-image-clockworkpi` — **metapackage** that always depends on the latest image (so `apt upgrade` works)
 
-Successful runs on branch **`clockworkpi-7.2.y-live`** (or manual **workflow_dispatch**) publish a signed **APT repository** and a **kernel tarball** (image, modules, device trees) on GitHub Pages, and attach the `.deb` files to a GitHub Release.
+Successful runs on branch **`clockworkpi-7.3.y-live`** (push or manual **workflow_dispatch** on that branch) publish a signed **APT repository** and a **kernel tarball** (image, modules, device trees) on GitHub Pages, and attach the `.deb` files to a GitHub Release.
 
 | What | URL |
 |------|-----|
