@@ -1,4 +1,4 @@
-# Nightly: rebase this repo's branch onto raspberrypi/linux rpi-7.2.y, then force-push.
+# Nightly: rebase this repo's branch onto raspberrypi/linux rpi-7.3.y, then force-push.
 # Upstream fetch uses HTTPS (anonymous read). SSH (git@github.com:...) needs a deploy key in CI.
 # Requires: contents write + allow force-push for the branch (branch protection may block).
 # Repository secret REBASE_PUSH_TOKEN (PAT with repo contents:write): push uses it so other
@@ -11,23 +11,25 @@
 #
 # README.md conflicts are auto-resolved by keeping the replayed (ClockworkPi) version (--theirs).
 
-name: Nightly rebase onto rpi-7.2.y
+name: Nightly rebase onto rpi-7.3.y
 
+# GitHub runs schedules only from the repository's default branch: keep
+# clockworkpi-7.3.y-live as default, or this cron never fires.
 on:
   schedule:
     - cron: "0 2 * * *"
   workflow_dispatch:
 
 env:
-  REBASE_BRANCH: clockworkpi-7.2.y-live
-  UPSTREAM_BRANCH: rpi-7.2.y
+  REBASE_BRANCH: clockworkpi-7.3.y-live
+  UPSTREAM_BRANCH: rpi-7.3.y
   # Subject of the bottom ClockworkPi-only commit; nightly replays that commit..HEAD onto upstream.
   CLOCKWORKPI_FIRST_COMMIT_SUBJECT: ClockworkPi Drivers
   # Public clone URL; same repo as git@github.com:raspberrypi/linux.git
   UPSTREAM_URL: https://github.com/raspberrypi/linux.git
 
 concurrency:
-  group: nightly-rebase-${{ github.repository }}-clockworkpi-7.2.y-live
+  group: nightly-rebase-${{ github.repository }}-clockworkpi-7.3.y-live
   cancel-in-progress: false
 
 jobs:
