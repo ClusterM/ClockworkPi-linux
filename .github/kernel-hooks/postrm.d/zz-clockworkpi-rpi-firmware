@@ -1,10 +1,13 @@
 #!/bin/sh
-# Clean up versioned firmware copy on package remove/purge.
-# Does not delete kernel_2712.img / kernel8.img (may still be the boot image).
+# On kernel package remove/purge: drop the versioned firmware copy, then
+# re-point kernel_2712.img / kernel8.img at the newest ClockworkPi kernels
+# that are still installed (the removed one may have been the boot kernel,
+# and its modules are gone now).
 
 set -e
 
 version="$1"
+TAG="zz-clockworkpi-rpi-firmware"
 
 case "${DEB_MAINT_PARAMS:-}" in
 *"abort-"*) exit 0 ;;
@@ -27,9 +30,9 @@ else
 fi
 
 versioned="$FW/kernel-${version}.img"
-if [ -f "$versioned" ]; then
+if [ -n "$version" ] && [ -f "$versioned" ]; then
 	rm -f "$versioned"
-	echo "zz-clockworkpi-rpi-firmware: removed $versioned"
+	echo "$TAG: removed $versioned"
 fi
 
 # Older packages may still have left a managed config block behind.
@@ -46,8 +49,14 @@ if [ "$action" = "purge" ]; then
 		' "$CONFIG" >"$tmp"
 		cat "$tmp" >"$CONFIG"
 		rm -f "$tmp"
-		echo "zz-clockworkpi-rpi-firmware: removed obsolete managed config.txt block"
+		echo "$TAG: removed obsolete managed config.txt block"
 	fi
+fi
+
+# Re-apply boot images from what is still installed (same package ships it).
+install_hook=/etc/kernel/postinst.d/zz-clockworkpi-rpi-firmware
+if [ -x "$install_hook" ]; then
+	DEB_MAINT_PARAMS= "$install_hook" || true
 fi
 
 exit 0
