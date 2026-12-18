@@ -92,11 +92,20 @@ For upstream history and base kernel documentation, see [raspberrypi/linux](http
 
 ## Prebuilt kernel (APT on GitHub Pages)
 
-GitHub Actions cross-builds an **arm64** kernel (`bcm2712_defconfig` + 4K pages) into Debian packages:
+GitHub Actions cross-builds two **arm64** kernels from `bcm2712_defconfig` that differ only in page size:
 
-- `linux-image-<release>-clockworkpi` — modules, DTBs, and a postinst hook that installs drop-in boot images
-- `linux-headers-<release>-clockworkpi` — headers for out-of-tree modules
-- `linux-image-clockworkpi` — **metapackage** that always depends on the latest image (so `apt upgrade` works)
+| Flavor | Boards | APT metapackage | Kernel release |
+|--------|--------|-----------------|----------------|
+| **16K pages** (default) | CM5 only | `linux-image-clockworkpi` | `<ver>-clockworkpi-cluster-16k` |
+| **4K pages** | CM4 and CM5 | `linux-image-clockworkpi-4k` | `<ver>-clockworkpi-cluster-4k` |
+
+The CM4 (Cortex-A72) cannot boot a 16K-page kernel, so **on CM4 install `linux-image-clockworkpi-4k`**. On CM5 both work; 16K pages is what Raspberry Pi uses for `kernel_2712.img`.
+
+For each flavor:
+
+- `linux-image-<release>` — kernel, modules, DTBs
+- `linux-headers-<release>` — headers for out-of-tree modules
+- the **metapackage** — always depends on the latest image of its flavor (so `apt upgrade` works) and ships the firmware boot hooks. The two metapackages conflict with each other: installing one switches the boot kernel flavor.
 
 Successful runs on branch **`clockworkpi-7.3.y-live`** (push or manual **workflow_dispatch** on that branch) publish a signed **APT repository** and a **kernel tarball** (image, modules, device trees) on GitHub Pages, and attach the `.deb` files to a GitHub Release.
 
@@ -117,7 +126,10 @@ curl -fsSL https://clusterm.github.io/ClockworkPi-linux/apt/key.gpg \
 echo "deb [signed-by=/usr/share/keyrings/clockworkpi-linux.gpg arch=arm64] https://clusterm.github.io/ClockworkPi-linux/apt stable main" \
   | sudo tee /etc/apt/sources.list.d/clockworkpi-linux.list
 sudo apt update
+# CM5 (16K pages, default):
 sudo apt install linux-image-clockworkpi
+# or CM4 (4K pages; also works on CM5):
+sudo apt install linux-image-clockworkpi-4k
 sudo reboot
 ```
 
@@ -132,13 +144,14 @@ Keep your ClockworkPi **`dtoverlay=`** (and other hardware) lines in `/boot/firm
 
 ### Manual tarball (kernel, modules, device trees)
 
-The same Pages site also links **`kernel-clockworkpi-<release>.tar.xz`**: gzip kernel image, `modules/lib/modules/<release>/`, and `dtbs/` (including overlays). The file is also kept as a workflow artifact.
+The same Pages site also links **`kernel-clockworkpi-<release>.tar.xz`** for each flavor (`-16k` for CM5 only, `-4k` for CM4 and CM5): gzip kernel image, `modules/lib/modules/<release>/`, and `dtbs/` (including overlays). The file is also kept as a workflow artifact.
 
 **Warning:** Back up `/boot/firmware`. The module directory name must match `uname -r` after you boot this kernel. Remove any custom `kernel=` lines in `config.txt` so the firmware defaults (`kernel_2712.img` on CM5, `kernel8.img` on CM4) are used.
 
 ```sh
 mkdir -p /tmp/k && tar -xJf kernel-clockworkpi-*.tar.xz -C /tmp/k
 sudo cp /tmp/k/kernel-*.img /boot/firmware/kernel_2712.img
+# 4k archive only: a 16K kernel in kernel8.img cannot boot on CM4
 sudo cp /tmp/k/kernel-*.img /boot/firmware/kernel8.img
 KREL=$(basename /tmp/k/modules/lib/modules/*)
 sudo rsync -a /tmp/k/modules/lib/modules/"$KREL"/ /lib/modules/"$KREL"/
@@ -151,11 +164,15 @@ sudo reboot
 
 ### What the package does on install
 
-The `linux-image-*-clockworkpi` postinst hook (when `/boot/firmware` exists):
+The hook shipped by the metapackage (`/etc/kernel/postinst.d/zz-clockworkpi-rpi-firmware`, run when `/boot/firmware` exists) sets the firmware **defaults** from the newest installed ClockworkPi kernels, whichever kernel package triggered it (so Debian / Raspberry Pi OS kernels never end up there):
 
-1. Copies the kernel to the firmware **defaults**: **`kernel_2712.img`** (CM5 / Pi 5) and **`kernel8.img`** (CM4 / Pi 4), plus a versioned **`kernel-<release>.img`**
-2. Refreshes Broadcom **`.dtb`** files and **`overlays/`**
-3. Does **not** add `kernel=` / `initramfs` to `config.txt` (bootloader defaults are enough)
+1. **`kernel_2712.img`** (CM5 boots it first) — newest kernel of the installed flavor
+2. **`kernel8.img`** (CM4 boots it) — newest **4K-page** ClockworkPi kernel; a 16K kernel is never put there. On a CM4 with the 16K metapackage the hook prints a warning to switch to `linux-image-clockworkpi-4k`.
+3. A versioned **`kernel-<release>.img`** for each installed ClockworkPi kernel (for rollback with `kernel=`)
+4. Refreshes Broadcom **`.dtb`** files and **`overlays/`**
+5. Does **not** add `kernel=` / `initramfs` to `config.txt` (bootloader defaults are enough)
+
+When a kernel package is removed, the boot images are re-pointed at the newest kernels that are still installed.
 
 **One-time setup:** if `config.txt` still has custom `kernel=…` lines (old manual installs), **delete those lines** (and any leftover `# BEGIN/END clockworkpi-kernel` block from earlier package versions). After that, upgrades only overwrite `kernel_2712.img` / `kernel8.img`.
 

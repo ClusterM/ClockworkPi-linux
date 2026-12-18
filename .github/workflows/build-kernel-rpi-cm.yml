@@ -1,9 +1,15 @@
-# Build 64-bit Raspberry Pi kernel (bcm2712_defconfig) for CM4/CM5 class boards.
-# Produces linux-image / linux-headers Debian packages, a linux-image-clockworkpi
-# metapackage, and a kernel+modules+dtbs tarball.
-# On the live branch only (push or workflow_dispatch there): signed APT repo and the
-# tarball on GitHub Pages, plus a GitHub Release. Manual runs on other branches do not
-# publish: their run_number-based package version would replace the live kernel in APT.
+# Build 64-bit Raspberry Pi kernels (bcm2712_defconfig) for uConsole / DevTerm CM4/CM5
+# in two page-size flavors (matrix):
+#   16k  16K pages, CM5 only (BCM2712 default). APT metapackage linux-image-clockworkpi
+#        (the default). Kernel release <ver>-clockworkpi-cluster-16k.
+#   4k   4K pages, CM4 and CM5 (the CM4's Cortex-A72 has no 16K granule). APT
+#        metapackage linux-image-clockworkpi-4k. Kernel release <ver>-clockworkpi-cluster-4k.
+# Each flavor produces linux-image / linux-headers debs, its metapackage and a
+# kernel+modules+dtbs tarball.
+# On the live branch only (push or workflow_dispatch there): one signed APT repo with
+# both flavors and the tarballs on GitHub Pages, plus a GitHub Release. Manual runs on
+# other branches do not publish: their run_number-based package version would replace
+# the live kernel in APT.
 
 name: Build kernel (RPi CM4/CM5, arm64)
 
@@ -26,8 +32,18 @@ concurrency:
 
 jobs:
   build:
+    name: build (${{ matrix.flavor }})
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    strategy:
+      # Publish needs both flavors; stop the other build early if one fails.
+      fail-fast: true
+      matrix:
+        include:
+          - flavor: 16k
+            page_shift: 14
+          - flavor: 4k
+            page_shift: 12
     env:
       ARCH: arm64
       CROSS_COMPILE: aarch64-linux-gnu-
@@ -36,6 +52,7 @@ jobs:
       # Suppress trailing '+' from scripts/setlocalversion when HEAD is not
       # an annotated tag (CONFIG_LOCALVERSION from .config still applies).
       LOCALVERSION: ""
+      FLAVOR: ${{ matrix.flavor }}
 
     steps:
       - name: Checkout
@@ -63,24 +80,29 @@ jobs:
         run: |
           set -euo pipefail
           make bcm2712_defconfig
-          ./scripts/kconfig/merge_config.sh -m .config "${GITHUB_WORKSPACE}/.github/clockworkpi-config.fragment"
+          ./scripts/kconfig/merge_config.sh -m .config \
+            "${GITHUB_WORKSPACE}/.github/clockworkpi-config.fragment" \
+            "${GITHUB_WORKSPACE}/.github/clockworkpi-${FLAVOR}.fragment"
           make olddefconfig
           # merge_config -m only touches .config; ensure auto.conf / kernel.release match
           rm -f include/config/kernel.release
           make -s syncconfig
           grep -q 'CONFIG_LOCALVERSION=.*clockworkpi' .config
           grep -q 'CONFIG_LOCALVERSION=.*clockworkpi' include/config/auto.conf
+          # Page size must match the flavor (16k: 14, 4k: 12)
+          if ! grep -qx 'CONFIG_PAGE_SHIFT=${{ matrix.page_shift }}' .config; then
+            echo "error: expected CONFIG_PAGE_SHIFT=${{ matrix.page_shift }} for flavor ${FLAVOR}" >&2
+            grep -E 'ARM64_(4K|16K|64K)_PAGES|PAGE_SHIFT|VA_BITS' .config >&2 || true
+            exit 1
+          fi
           KERNELRELEASE="$(make -s kernelrelease)"
-          if [[ "${KERNELRELEASE}" != *clockworkpi* ]]; then
-            echo "error: KERNELRELEASE='${KERNELRELEASE}' missing clockworkpi localversion" >&2
+          if [[ "${KERNELRELEASE}" != *clockworkpi*-"${FLAVOR}" ]]; then
+            echo "error: KERNELRELEASE='${KERNELRELEASE}' must contain clockworkpi and end with -${FLAVOR}" >&2
             grep LOCALVERSION .config include/config/auto.conf >&2 || true
             exit 1
           fi
-          if [[ "${KERNELRELEASE}" == *+ ]]; then
-            echo "error: KERNELRELEASE='${KERNELRELEASE}' ends with '+'" >&2
-            exit 1
-          fi
           echo "KERNELRELEASE=${KERNELRELEASE}" >> "${GITHUB_ENV}"
+          echo "KERNELVERSION=$(make -s kernelversion)" >> "${GITHUB_ENV}"
           echo "Kernel release: ${KERNELRELEASE}"
 
       - name: Build Debian packages (bindeb-pkg)
@@ -103,7 +125,7 @@ jobs:
             \) -exec mv -t "${GITHUB_WORKSPACE}/debs/" {} +
           ls -lh "${GITHUB_WORKSPACE}/debs/"
 
-      - name: Build linux-image-clockworkpi metapackage
+      - name: Build metapackage
         run: |
           set -euo pipefail
           # Hooks ship in the metapackage (stable name), not in versioned
@@ -116,6 +138,7 @@ jobs:
           # Best-effort: learn old image package names for Replaces (hook takeover).
           "${GITHUB_WORKSPACE}/.github/scripts/fetch-apt-pool.sh" "${APT_BASE}" "${PREV}" || true
           "${GITHUB_WORKSPACE}/.github/scripts/build-meta-package.sh" \
+            "${FLAVOR}" \
             "${KERNELRELEASE}" \
             "${{ github.run_number }}" \
             "${GITHUB_WORKSPACE}/debs" \
@@ -143,26 +166,50 @@ jobs:
           tar -C "${STAGE}" -cJf "${OUT}" .
           ls -lh "${OUT}"
 
-      - name: Upload deb artifacts
+      - name: Stage build outputs
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/out"
+          mkdir -p "${OUT}"
+          mv "${GITHUB_WORKSPACE}"/debs/*.deb "${OUT}/"
+          mv "${GITHUB_WORKSPACE}/kernel-clockworkpi-${KERNELRELEASE}.tar.xz" "${OUT}/"
+          printf 'FLAVOR=%s\nKERNELRELEASE=%s\nKERNELVERSION=%s\n' \
+            "${FLAVOR}" "${KERNELRELEASE}" "${KERNELVERSION}" > "${OUT}/build-${FLAVOR}.env"
+          ls -lh "${OUT}"
+
+      - name: Upload build outputs
         uses: actions/upload-artifact@v6
         with:
-          name: kernel-debs-${{ env.KERNELRELEASE }}
-          path: debs/*.deb
+          name: kernel-${{ matrix.flavor }}
+          path: out/
           if-no-files-found: error
 
-      - name: Upload kernel tarball
-        uses: actions/upload-artifact@v6
+  publish:
+    needs: build
+    if: github.ref_name == 'clockworkpi-7.3.y-live'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@v5
         with:
-          name: kernel-clockworkpi-${{ env.KERNELRELEASE }}
-          path: kernel-clockworkpi-${{ env.KERNELRELEASE }}.tar.xz
-          if-no-files-found: error
+          sparse-checkout: .github
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev gnupg curl python3
+
+      - name: Download build outputs
+        uses: actions/download-artifact@v6
+        with:
+          pattern: kernel-*
+          path: dist
 
       - name: Prepare GitHub Pages APT bundle
-        if: github.ref_name == 'clockworkpi-7.3.y-live'
         env:
           APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
           APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
-          KERNELRELEASE: ${{ env.KERNELRELEASE }}
         run: |
           set -euo pipefail
           if [[ -z "${APT_GPG_PRIVATE_KEY:-}" ]]; then
@@ -171,44 +218,56 @@ jobs:
             exit 1
           fi
 
+          DIST="${GITHUB_WORKSPACE}/dist"
           PAGES="${GITHUB_WORKSPACE}/pages"
           PREV="${GITHUB_WORKSPACE}/prev-apt"
-          mkdir -p "${PAGES}" "${PREV}"
+          DEBS="${GITHUB_WORKSPACE}/debs"
+          mkdir -p "${PAGES}" "${PREV}" "${DEBS}"
+          find "${DIST}" -type f | sort
+
+          index_args=()
+          for flavor in 16k 4k; do
+            envfile="${DIST}/kernel-${flavor}/build-${flavor}.env"
+            if [[ ! -f "${envfile}" ]]; then
+              echo "error: missing build outputs for flavor ${flavor}" >&2
+              exit 1
+            fi
+            KERNELRELEASE="$(sed -n 's/^KERNELRELEASE=//p' "${envfile}")"
+            KERNELVERSION="$(sed -n 's/^KERNELVERSION=//p' "${envfile}")"
+            cp "${DIST}/kernel-${flavor}"/*.deb "${DEBS}/"
+            archive="kernel-clockworkpi-${KERNELRELEASE}.tar.xz"
+            cp "${DIST}/kernel-${flavor}/${archive}" "${PAGES}/"
+            index_args+=("${flavor}" "${KERNELRELEASE}" "${archive}")
+          done
+          echo "KERNELVERSION=${KERNELVERSION}" >> "${GITHUB_ENV}"
 
           OWNER="${GITHUB_REPOSITORY_OWNER}"
           REPO_NAME="${GITHUB_REPOSITORY#*/}"
           APT_BASE="https://${OWNER}.github.io/${REPO_NAME}/apt"
-          # Re-fetch if the metapackage step did not (e.g. empty cache); merge into pool.
+          # Previous pool: kept packages are merged and pruned per flavor.
           "${GITHUB_WORKSPACE}/.github/scripts/fetch-apt-pool.sh" "${APT_BASE}" "${PREV}" || true
 
           "${GITHUB_WORKSPACE}/.github/scripts/publish-apt-repo.sh" \
             "${PAGES}" \
-            "${GITHUB_WORKSPACE}/debs" \
+            "${DEBS}" \
             "${PREV}"
-
-          ARCHIVE="kernel-clockworkpi-${KERNELRELEASE}.tar.xz"
-          cp "${GITHUB_WORKSPACE}/${ARCHIVE}" "${PAGES}/"
 
           "${GITHUB_WORKSPACE}/.github/scripts/generate-pages-index.sh" \
             "${PAGES}" \
-            "${KERNELRELEASE}" \
-            "${ARCHIVE}"
+            "${index_args[@]}"
 
       - name: Upload Pages artifact
-        if: github.ref_name == 'clockworkpi-7.3.y-live'
         uses: actions/upload-pages-artifact@v4
         with:
           path: pages
 
       - name: Create GitHub Release
-        if: github.ref_name == 'clockworkpi-7.3.y-live'
         env:
           GH_TOKEN: ${{ github.token }}
-          KERNELRELEASE: ${{ env.KERNELRELEASE }}
         run: |
           set -euo pipefail
-          tag="kernel-${KERNELRELEASE}"
-          title="Kernel ${KERNELRELEASE}"
+          tag="kernel-${KERNELVERSION}-clockworkpi-cluster"
+          title="Kernel ${KERNELVERSION} (ClockworkPi, 16K and 4K pages)"
           # Replace release for the same tag when rebuilding the same version string.
           # Delete release and tag separately: a release whose tag is already gone
           # (it then turns into a draft) makes `delete --cleanup-tag` fail with 422.
@@ -220,11 +279,11 @@ jobs:
           gh release create "${tag}" \
             --target "${GITHUB_SHA}" \
             --title "${title}" \
-            --notes "ClockworkPi / uConsole arm64 kernel ${KERNELRELEASE}. Install via the APT repo on GitHub Pages, or download the .deb files attached here." \
+            --notes "ClockworkPi / uConsole arm64 kernel ${KERNELVERSION}: linux-image-clockworkpi (16K pages, CM5, default) and linux-image-clockworkpi-4k (4K pages, CM4 and CM5). Install via the APT repo on GitHub Pages, or download the .deb files attached here." \
             "${GITHUB_WORKSPACE}/debs"/*.deb
 
   deploy:
-    needs: build
+    needs: publish
     if: github.ref_name == 'clockworkpi-7.3.y-live'
     runs-on: ubuntu-latest
     concurrency:

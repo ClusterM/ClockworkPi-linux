@@ -1,0 +1,11 @@
+# Flavor 16k: 16K pages + 47-bit VA, as in bcm2712_defconfig (Raspberry Pi kernel_2712.img).
+# CM5 only: the CM4's Cortex-A72 has no 16K translation granule and cannot boot it.
+# APT metapackage: linux-image-clockworkpi (the default).
+# CONFIG_ARM64_4K_PAGES is not set
+CONFIG_ARM64_16K_PAGES=y
+# CONFIG_ARM64_64K_PAGES is not set
+# CONFIG_ARM64_VA_BITS_39 is not set
+CONFIG_ARM64_VA_BITS_47=y
+# Package names: linux-image-<ver>-clockworkpi-cluster-16k (the flavor suffix is
+# what the firmware hooks match on).
+CONFIG_LOCALVERSION="-clockworkpi-cluster-16k"
