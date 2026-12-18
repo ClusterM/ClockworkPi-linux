@@ -209,11 +209,16 @@ jobs:
           set -euo pipefail
           tag="kernel-${KERNELRELEASE}"
           title="Kernel ${KERNELRELEASE}"
-          # Replace release for the same tag when rebuilding the same version string
+          # Replace release for the same tag when rebuilding the same version string.
+          # Delete release and tag separately: a release whose tag is already gone
+          # (it then turns into a draft) makes `delete --cleanup-tag` fail with 422.
           if gh release view "${tag}" >/dev/null 2>&1; then
-            gh release delete "${tag}" --yes --cleanup-tag
+            gh release delete "${tag}" --yes
           fi
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" >/dev/null 2>&1 || true
+          # Tag the commit that was built, not the default branch head.
           gh release create "${tag}" \
+            --target "${GITHUB_SHA}" \
             --title "${title}" \
             --notes "ClockworkPi / uConsole arm64 kernel ${KERNELRELEASE}. Install via the APT repo on GitHub Pages, or download the .deb files attached here." \
             "${GITHUB_WORKSPACE}/debs"/*.deb
