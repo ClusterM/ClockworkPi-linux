@@ -1,10 +1,7 @@
-# Applied after bcm2712_defconfig: 4K pages + 39-bit VA (matches typical Raspberry Pi OS arm64 userland).
-# See arch/arm64/Kconfig defaults for derived symbols (CONT_PTE_SHIFT, PAGE_SHIFT, mmap entropy, etc.).
-#CONFIG_ARM64_4K_PAGES=y
-# CONFIG_ARM64_16K_PAGES is not set
-#CONFIG_ARM64_VA_BITS_39=y
-# CONFIG_ARM64_VA_BITS_47 is not set
+# Common options, merged after bcm2712_defconfig for every kernel flavor
+# (then clockworkpi-<flavor>.fragment sets page size and LOCALVERSION).
+#
+# Note for fragments: "# CONFIG_FOO is not set" is NOT a comment for
+# merge_config.sh / Kconfig, it sets FOO=n. Use "#CONFIG_..." or prose for comments.
 # CONFIG_DRM_XE is not set
-# Stable package/localversion name for debian packages and APT (not -v8-16k).
-CONFIG_LOCALVERSION="-clockworkpi-cluster"
 # CONFIG_LOCALVERSION_AUTO is not set

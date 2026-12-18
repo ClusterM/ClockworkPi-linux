@@ -1,26 +1,59 @@
 #!/bin/sh
-# Install this kernel into Raspberry Pi OS firmware boot paths.
-# Invoked by the linux-image maintainer script via run-parts:
-#   $1 = KERNELRELEASE, $2 = /boot/vmlinuz-<release>
+# Install ClockworkPi kernels into the Raspberry Pi firmware boot files.
+# Shipped by the metapackage of one kernel flavor; build-meta-package.sh
+# replaces @FLAVOR@ with "16k" (linux-image-clockworkpi) or "4k"
+# (linux-image-clockworkpi-4k).
 #
-# Copies the image to the firmware defaults (kernel_2712.img / kernel8.img)
-# and refreshes DTBs/overlays. Does not edit config.txt: remove any custom
-# kernel= lines so the bootloader uses those defaults.
+# Invoked by every linux-image-* maintainer script via run-parts:
+#   $1 = KERNELRELEASE, $2 = /boot/vmlinuz-<release>
+# and with no arguments by the metapackage postinst and the postrm hook,
+# to (re)apply the current state.
+#
+# The boot files are always set from the newest installed ClockworkPi kernel
+# of the right page size, whatever kernel triggered the hook, so Debian /
+# Raspberry Pi OS kernels and kernels of the other flavor never end up in them:
+#   kernel_2712.img (CM5 boots it first): newest kernel of this flavor.
+#   kernel8.img     (CM4 boots it; CM5 only if kernel_2712.img is missing):
+#                   newest 4K-page ClockworkPi kernel. A 16K kernel is never
+#                   put there: the CM4's Cortex-A72 cannot boot 16K pages.
+# Does not edit config.txt: remove any custom kernel= lines so the bootloader
+# uses those defaults.
 
 set -e
 
-version="$1"
-vmlinuz="$2"
+FLAVOR="@FLAVOR@"
+TAG="zz-clockworkpi-rpi-firmware"
 
 # Maintainer scripts pass "configure" etc. in DEB_MAINT_PARAMS (quoted).
 case "${DEB_MAINT_PARAMS:-}" in
 *"abort-"*) exit 0 ;;
 esac
 
-# Only act when the image is actually present (configure / upgrades).
-if [ ! -f "$vmlinuz" ]; then
-	exit 0
-fi
+# Flavor of a kernel release name.
+#   *clockworkpi*-16k -> 16k
+#   *clockworkpi*-4k and older *clockworkpi* builds without a suffix -> 4k
+#   anything else -> empty (not ours)
+flavor_of() {
+	case "$1" in
+	*clockworkpi*-16k) echo 16k ;;
+	*clockworkpi*) echo 4k ;;
+	*) echo "" ;;
+	esac
+}
+
+# Newest installed /boot/vmlinuz-* of flavor $1 (16k or 4k).
+newest_of() {
+	found=
+	for image in /boot/vmlinuz-*clockworkpi*; do
+		[ -f "$image" ] || continue
+		ver=${image#/boot/vmlinuz-}
+		[ "$(flavor_of "$ver")" = "$1" ] || continue
+		if [ -z "$found" ] || [ "$(printf '%s\n%s\n' "$found" "$ver" | sort -V | tail -n1)" = "$ver" ]; then
+			found=$ver
+		fi
+	done
+	printf '%s' "$found"
+}
 
 FW=
 if [ -d /boot/firmware ]; then
@@ -31,17 +64,39 @@ elif [ -f /boot/bootcode.bin ] || [ -f /boot/start.elf ] || [ -f /boot/start4.el
 fi
 
 if [ -z "$FW" ]; then
-	echo "zz-clockworkpi-rpi-firmware: no Raspberry Pi firmware boot dir, skipping" >&2
+	echo "$TAG: no Raspberry Pi firmware boot dir, skipping" >&2
 	exit 0
 fi
 
-echo "zz-clockworkpi-rpi-firmware: installing $version into $FW"
+requested="${1:-}"
 
-cp -f "$vmlinuz" "$FW/kernel_2712.img"
-cp -f "$vmlinuz" "$FW/kernel8.img"
-cp -f "$vmlinuz" "$FW/kernel-${version}.img"
+# Versioned copy for the kernel being installed (if it is ours), usable with
+# kernel=kernel-<release>.img in config.txt for rollback.
+if [ -n "$requested" ] && [ -n "$(flavor_of "$requested")" ] && [ -f "/boot/vmlinuz-$requested" ]; then
+	cp -f "/boot/vmlinuz-$requested" "$FW/kernel-${requested}.img"
+fi
 
-imgdir="/usr/lib/linux-image-${version}"
+primary=$(newest_of "$FLAVOR")
+if [ "$FLAVOR" = 4k ]; then
+	compat=$primary
+else
+	compat=$(newest_of 4k)
+fi
+
+if [ -z "$primary" ]; then
+	echo "$TAG: no ClockworkPi $FLAVOR kernel installed, leaving firmware images unchanged" >&2
+	exit 0
+fi
+
+echo "$TAG: kernel_2712.img <- $primary"
+cp -f "/boot/vmlinuz-$primary" "$FW/kernel_2712.img"
+if [ -n "$compat" ]; then
+	echo "$TAG: kernel8.img <- $compat"
+	cp -f "/boot/vmlinuz-$compat" "$FW/kernel8.img"
+fi
+
+# DTBs and overlays (the same for both flavors) from the primary kernel.
+imgdir="/usr/lib/linux-image-${primary}"
 if [ -d "$imgdir" ]; then
 	# arm64 Raspberry Pi DTBs are often under broadcom/
 	if [ -d "$imgdir/broadcom" ]; then
@@ -58,6 +113,17 @@ if [ -d "$imgdir" ]; then
 	fi
 fi
 
+# A 16K kernel cannot boot on BCM2711 (CM4).
+if [ "$FLAVOR" = 16k ] && grep -qa 'brcm,bcm2711' /proc/device-tree/compatible 2>/dev/null; then
+	echo "$TAG: WARNING: this is a BCM2711 (CM4) board, it cannot boot the 16K-page kernel." >&2
+	if [ -n "$compat" ]; then
+		echo "$TAG: WARNING: kernel8.img keeps the 4K kernel $compat for now." >&2
+	else
+		echo "$TAG: WARNING: no 4K ClockworkPi kernel is installed for kernel8.img." >&2
+	fi
+	echo "$TAG: WARNING: switch to the 4K kernel: sudo apt install linux-image-clockworkpi-4k" >&2
+fi
+
 CONFIG="$FW/config.txt"
 if [ -f "$CONFIG" ]; then
 	BEGIN="# BEGIN clockworkpi-kernel"
@@ -72,15 +138,14 @@ if [ -f "$CONFIG" ]; then
 		' "$CONFIG" >"$tmp"
 		cat "$tmp" >"$CONFIG"
 		rm -f "$tmp"
-		echo "zz-clockworkpi-rpi-firmware: removed obsolete managed config.txt block"
+		echo "$TAG: removed obsolete managed config.txt block"
 	fi
 
 	# Warn if custom kernel= still overrides the firmware defaults.
 	if grep -E '^[[:space:]]*kernel=' "$CONFIG" >/dev/null 2>&1; then
-		echo "zz-clockworkpi-rpi-firmware: warning: config.txt still has kernel= lines;" >&2
-		echo "zz-clockworkpi-rpi-firmware: remove them to boot kernel_2712.img / kernel8.img by default." >&2
+		echo "$TAG: warning: config.txt still has kernel= lines;" >&2
+		echo "$TAG: remove them to boot kernel_2712.img / kernel8.img by default." >&2
 	fi
 fi
 
-echo "zz-clockworkpi-rpi-firmware: installed kernel_2712.img / kernel8.img (config.txt not modified)"
 exit 0

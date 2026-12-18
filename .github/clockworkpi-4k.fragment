@@ -1,0 +1,9 @@
+# Flavor 4k: 4K pages + 39-bit VA (like Raspberry Pi kernel8.img). Boots on CM4 and CM5.
+# APT metapackage: linux-image-clockworkpi-4k.
+CONFIG_ARM64_4K_PAGES=y
+# CONFIG_ARM64_16K_PAGES is not set
+# CONFIG_ARM64_64K_PAGES is not set
+CONFIG_ARM64_VA_BITS_39=y
+# CONFIG_ARM64_VA_BITS_47 is not set
+# Package names: linux-image-<ver>-clockworkpi-cluster-4k.
+CONFIG_LOCALVERSION="-clockworkpi-cluster-4k"

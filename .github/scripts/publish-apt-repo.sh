@@ -4,7 +4,7 @@
 # Env:
 #   APT_GPG_PRIVATE_KEY   armored private key (required)
 #   APT_GPG_PASSPHRASE    optional passphrase
-#   APT_KEEP_VERSIONS     how many versioned image/headers builds to keep (default 3)
+#   APT_KEEP_VERSIONS     how many versioned image/headers builds to keep per flavor (default 3)
 #   APT_ORIGIN            Origin/Label (default ClockworkPi-linux)
 #   APT_SUITE             suite name (default stable)
 #
@@ -63,7 +63,7 @@ for deb in "$debs_dir"/*.deb; do
 	echo "Staged $base"
 done
 
-# Prune: keep newest N versioned image/headers package names; only newest meta.
+# Prune: keep newest N versioned image/headers packages per flavor; only newest of each meta.
 python3 - "$pool_dir" "$keep" <<'PY'
 import subprocess
 import sys
@@ -120,24 +120,28 @@ def prune(group, retain_count):
         print(f"Pruning {e['path'].name} ({e['package']} {e['version']})")
         e["path"].unlink(missing_ok=True)
 
-meta = [e for e in entries if e["package"] == "linux-image-clockworkpi"]
-images = [
-    e for e in entries
-    if e["package"].startswith("linux-image-") and e["package"] != "linux-image-clockworkpi"
-]
-headers = [e for e in entries if e["package"].startswith("linux-headers-")]
-other = [
-    e for e in entries
-    if e not in meta and e not in images and e not in headers
-]
+import re
+from collections import defaultdict
 
-if meta:
-    prune(meta, 1)
-if images:
-    prune(images, keep)
-if headers:
-    prune(headers, keep)
-# leave other packages alone
+# Metapackages (linux-image-clockworkpi, linux-image-clockworkpi-4k): newest only.
+# Versioned image/headers packages: newest `keep` per kind and flavor, where the
+# flavor is the KERNELRELEASE suffix after the version number
+# (linux-image-7.3.9-clockworkpi-cluster-16k -> image -clockworkpi-cluster-16k).
+VERSIONED = re.compile(r"^linux-(image|headers)-\d+\.\d+(?:\.\d+)?(?:-rc\d+)?(-.*)$")
+
+groups = defaultdict(list)
+for e in entries:
+    pkg = e["package"]
+    if pkg.startswith("linux-image-clockworkpi"):
+        groups[("meta", pkg)].append(e)
+        continue
+    m = VERSIONED.match(pkg)
+    if m:
+        groups[(m.group(1), m.group(2))].append(e)
+    # leave other packages alone
+
+for (kind, name), group in sorted(groups.items()):
+    prune(group, 1 if kind == "meta" else keep)
 
 import os
 for dirpath, dirnames, filenames in os.walk(pool, topdown=False):
