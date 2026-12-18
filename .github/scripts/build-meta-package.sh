@@ -11,7 +11,7 @@
 # Usage:
 #   build-meta-package.sh <KERNELRELEASE> <debian-version> <out-dir> [hooks-dir] [prev-apt-dir]
 # Example:
-#   build-meta-package.sh 7.2.0-clockworkpi 1.42 ./debs .github/kernel-hooks ./prev-apt
+#   build-meta-package.sh 7.3.9-clockworkpi-cluster 1.42 ./debs .github/kernel-hooks ./prev-apt
 
 set -euo pipefail
 

@@ -7,6 +7,7 @@
 
 #include <drm/drm_modes.h>
 #include <drm/drm_mipi_dsi.h>
+#include <drm/drm_of.h>
 #include <drm/drm_panel.h>
 #include <linux/backlight.h>
 #include <linux/gpio/consumer.h>
@@ -534,7 +535,7 @@ static int cwu50_probe(struct mipi_dsi_device *dsi)
 		return dev_err_probe(dev, err, "Failed to request iovcc regulator: %d\n", err);
 	}
 
-	err = of_drm_get_panel_orientation(dev->of_node, &ctx->orientation);
+	err = drm_of_get_panel_orientation(dev->of_node, &ctx->orientation);
 	if (err) {
 		dev_err(dev, "%pOF: failed to get orientation %d\n", dev->of_node, err);
 		return err;
