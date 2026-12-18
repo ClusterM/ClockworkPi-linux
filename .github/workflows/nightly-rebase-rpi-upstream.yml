@@ -13,9 +13,8 @@
 
 name: Nightly rebase onto rpi-7.2.y
 
+# rpi-7.2.y is end-of-life upstream: the schedule is disabled, manual runs only.
 on:
-  schedule:
-    - cron: "0 2 * * *"
   workflow_dispatch:
 
 env:
